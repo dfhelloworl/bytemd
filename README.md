@@ -208,6 +208,7 @@ If you have more customized needs, you could also write your own plugin to suppo
 | [@bytemd/plugin-math-ssr](https://github.com/bytedance/bytemd/tree/main/packages/plugin-math-ssr) | [![npm](https://img.shields.io/npm/v/@bytemd/plugin-math-ssr.svg?label=)](https://npm.im/@bytemd/plugin-math-ssr) | Support math formula (SSR compatible) |
 | [@bytemd/plugin-medium-zoom](https://github.com/bytedance/bytemd/tree/main/packages/plugin-medium-zoom) | [![npm](https://img.shields.io/npm/v/@bytemd/plugin-medium-zoom.svg?label=)](https://npm.im/@bytemd/plugin-medium-zoom) | Zoom images like Medium |
 | [@bytemd/plugin-mermaid](https://github.com/bytedance/bytemd/tree/main/packages/plugin-mermaid) | [![npm](https://img.shields.io/npm/v/@bytemd/plugin-mermaid.svg?label=)](https://npm.im/@bytemd/plugin-mermaid) | Support Mermaid diagram |
+| [@bytemd/plugin-wordcount](https://github.com/bytedance/bytemd/tree/main/packages/plugin-wordcount) | [![npm](https://img.shields.io/npm/v/@bytemd/plugin-wordcount.svg?label=)](https://npm.im/@bytemd/plugin-wordcount) | Display real-time word count in status bar |
 
 ### Technical Overview
 

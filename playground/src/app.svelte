@@ -8,6 +8,7 @@
   import math from '@bytemd/plugin-math'
   import mediumZoom from '@bytemd/plugin-medium-zoom'
   import mermaid from '@bytemd/plugin-mermaid'
+  import wordcount from '@bytemd/plugin-wordcount'
   import { Editor } from 'bytemd'
   import 'bytemd/dist/index.css'
   import 'github-markdown-css'
@@ -56,6 +57,7 @@
     math: true,
     'medium-zoom': true,
     mermaid: true,
+    wordcount: true,
   }
 
   $: plugins = [
@@ -77,6 +79,7 @@
       mermaid({
         locale: mermaidLocales[localeKey],
       }),
+    enabled.wordcount && wordcount(),
   ].filter((x) => x)
 </script>
 
