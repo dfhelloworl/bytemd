@@ -8,6 +8,8 @@
   import math from '@bytemd/plugin-math'
   import mediumZoom from '@bytemd/plugin-medium-zoom'
   import mermaid from '@bytemd/plugin-mermaid'
+  import wordcount from '@bytemd/plugin-wordcount'
+  import tableToolbar from '@bytemd/plugin-table-toolbar'
   import { Editor } from 'bytemd'
   import 'bytemd/dist/index.css'
   import 'github-markdown-css'
@@ -56,6 +58,8 @@
     math: true,
     'medium-zoom': true,
     mermaid: true,
+    wordcount: true,
+    'table-toolbar': true,
   }
 
   $: plugins = [
@@ -77,6 +81,8 @@
       mermaid({
         locale: mermaidLocales[localeKey],
       }),
+    enabled.wordcount && wordcount(),
+    enabled['table-toolbar'] && tableToolbar(),
   ].filter((x) => x)
 </script>
 
