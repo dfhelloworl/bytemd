@@ -12,6 +12,10 @@ export default defineConfig({
         __dirname,
         '../packages/plugin-wordcount/src/index.ts'
       ),
+      '@bytemd/plugin-table-toolbar': resolve(
+        __dirname,
+        '../packages/plugin-table-toolbar/src/index.ts'
+      ),
     },
   },
   plugins: [
