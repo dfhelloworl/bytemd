@@ -2,6 +2,23 @@ import type { BytemdPlugin, BytemdEditorContext } from 'bytemd'
 import type { Editor, Position } from 'codemirror'
 import type CodeMirror from 'codemirror'
 
+interface DragState {
+  isDragging: boolean
+  type: 'row' | 'column' | null
+  sourceIndex: number
+  targetIndex: number
+  tableInfo: TableInfo | null
+}
+
+interface DragCandidateState {
+  isCandidate: boolean
+  type: 'row' | 'column' | null
+  sourceIndex: number
+  tableInfo: TableInfo | null
+  startX: number
+  startY: number
+}
+
 export interface TableInfo {
   startLine: number
   endLine: number
@@ -402,16 +419,249 @@ function createToolbar(ctx: BytemdEditorContext): HTMLElement {
   return toolbar
 }
 
+function moveColumn(
+  ctx: BytemdEditorContext,
+  tableInfo: TableInfo,
+  sourceCol: number,
+  targetCol: number
+): void {
+  if (sourceCol === targetCol) return
+
+  const { editor, codemirror } = ctx
+  const { startLine, endLine, rows, colCount } = tableInfo
+
+  if (sourceCol < 0 || sourceCol >= colCount || targetCol < 0 || targetCol >= colCount) {
+    return
+  }
+
+  const newRows = rows.map((row, index) => {
+    const cells = parseCell(row)
+    const [cell] = cells.splice(sourceCol, 1)
+    cells.splice(targetCol, 0, cell)
+    return '| ' + cells.join(' | ') + ' |'
+  })
+
+  const newContent = newRows.join('\n') + '\n'
+  editor.replaceRange(
+    newContent,
+    codemirror.Pos(startLine, 0),
+    codemirror.Pos(endLine + 1, 0)
+  )
+}
+
+function moveRow(
+  ctx: BytemdEditorContext,
+  tableInfo: TableInfo,
+  sourceRow: number,
+  targetRow: number
+): void {
+  if (sourceRow === targetRow) return
+
+  const { editor, codemirror } = ctx
+  const { startLine, endLine, separatorLine, rows } = tableInfo
+
+  const separatorIndex = separatorLine - startLine
+
+  if (sourceRow === separatorIndex || targetRow === separatorIndex) {
+    return
+  }
+
+  if (
+    sourceRow < 0 ||
+    sourceRow >= rows.length ||
+    targetRow < 0 ||
+    targetRow >= rows.length
+  ) {
+    return
+  }
+
+  const newRows = [...rows]
+  const [row] = newRows.splice(sourceRow, 1)
+  newRows.splice(targetRow, 0, row)
+
+  const newContent = newRows.join('\n') + '\n'
+  editor.replaceRange(
+    newContent,
+    codemirror.Pos(startLine, 0),
+    codemirror.Pos(endLine + 1, 0)
+  )
+}
+
+function getColumnFromPosition(
+  editor: Editor,
+  tableInfo: TableInfo,
+  line: number,
+  ch: number
+): number {
+  const lineText = editor.getLine(line)
+  if (!lineText) return -1
+
+  const cells = parseCell(lineText)
+  const lineWithoutOuter = lineText.trim().slice(1, -1)
+
+  let charCount = 0
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i]
+    const cellStart = charCount
+    const cellEnd = charCount + cell.length
+
+    if (ch >= cellStart + 1 && ch <= cellEnd + 1) {
+      return i
+    }
+
+    charCount = cellEnd + 1
+  }
+
+  return -1
+}
+
 export default function tableToolbar({
   position = 'top-right',
 }: BytemdPluginTableToolbarOptions = {}): BytemdPlugin {
   return {
     editorEffect(ctx) {
-      const { editor, root } = ctx
+      const { editor, root, codemirror } = ctx
 
       let toolbar: HTMLElement | null = null
       let isToolbarVisible = false
       let lastTableInfo: TableInfo | null = null
+
+      const dragState: DragState = {
+        isDragging: false,
+        type: null,
+        sourceIndex: -1,
+        targetIndex: -1,
+        tableInfo: null,
+      }
+
+      const dragCandidate: DragCandidateState = {
+        isCandidate: false,
+        type: null,
+        sourceIndex: -1,
+        tableInfo: null,
+        startX: 0,
+        startY: 0,
+      }
+
+      const DRAG_THRESHOLD = 5
+
+      let dragIndicator: HTMLElement | null = null
+      let originalCursor: string | null = null
+
+      const createDragIndicator = () => {
+        if (dragIndicator) return dragIndicator
+
+        dragIndicator = document.createElement('div')
+        dragIndicator.className = 'bytemd-table-drag-indicator'
+        dragIndicator.style.cssText = `
+          position: absolute;
+          background: rgba(59, 130, 246, 0.5);
+          pointer-events: none;
+          z-index: 1001;
+        `
+
+        const editorEl = getEditorElement(root)
+        if (editorEl) {
+          editorEl.appendChild(dragIndicator)
+        } else {
+          root.appendChild(dragIndicator)
+        }
+
+        return dragIndicator
+      }
+
+      const updateDragIndicator = (tableInfo: TableInfo, targetIndex: number, type: 'row' | 'column') => {
+        if (!dragIndicator) createDragIndicator()
+        if (!dragIndicator) return
+
+        const { startLine, separatorLine, rows, colCount } = tableInfo
+        const separatorIndex = separatorLine - startLine
+
+        const editorEl = getEditorElement(root)
+        if (!editorEl) return
+
+        const cmWrapper = editorEl.querySelector('.CodeMirror') as HTMLElement
+        if (!cmWrapper) return
+
+        const scrollInfo = editor.getScrollInfo()
+
+        if (type === 'column') {
+          let lineToCheck = startLine
+          if (dragState.sourceIndex === separatorIndex) {
+            lineToCheck = separatorLine
+          }
+
+          const lineHeight = editor.heightAtLine(lineToCheck, 'local') - scrollInfo.top
+          const lineText = editor.getLine(lineToCheck)
+          const cells = parseCell(lineText)
+
+          let charCount = 2
+          let targetStart = 0
+          let targetEnd = 0
+
+          for (let i = 0; i <= targetIndex && i < cells.length; i++) {
+            if (i === targetIndex) {
+              targetStart = charCount
+            }
+            if (i <= targetIndex) {
+              charCount += cells[i].length + 3
+            }
+            if (i === targetIndex) {
+              targetEnd = charCount - 1
+            }
+          }
+
+          const charWidth = 8
+          const left = editor.charCoords({ line: lineToCheck, ch: targetStart }, 'local').left
+          const right = editor.charCoords({ line: lineToCheck, ch: targetEnd }, 'local').left
+
+          dragIndicator.style.left = `${left}px`
+          dragIndicator.style.top = `${editor.heightAtLine(startLine, 'local') - scrollInfo.top}px`
+          dragIndicator.style.width = `${Math.max(right - left, 4)}px`
+          dragIndicator.style.height = `${rows.length * 24}px`
+          dragIndicator.style.display = 'block'
+        } else {
+          const actualTargetIndex = targetIndex <= separatorIndex ? targetIndex : targetIndex
+
+          const top = editor.heightAtLine(startLine + actualTargetIndex, 'local') - scrollInfo.top
+          const bottom = editor.heightAtLine(startLine + actualTargetIndex + 1, 'local') - scrollInfo.top
+
+          const lineText = editor.getLine(startLine)
+          const maxWidth = editor.charCoords({ line: startLine, ch: lineText.length }, 'local').right
+
+          dragIndicator.style.left = `${editor.charCoords({ line: startLine, ch: 0 }, 'local').left}px`
+          dragIndicator.style.top = `${top}px`
+          dragIndicator.style.width = `${maxWidth}px`
+          dragIndicator.style.height = `${Math.max(bottom - top, 4)}px`
+          dragIndicator.style.display = 'block'
+        }
+      }
+
+      const hideDragIndicator = () => {
+        if (dragIndicator) {
+          dragIndicator.style.display = 'none'
+        }
+      }
+
+      const removeDragIndicator = () => {
+        if (dragIndicator && dragIndicator.parentNode) {
+          dragIndicator.parentNode.removeChild(dragIndicator)
+          dragIndicator = null
+        }
+      }
+
+      const isHeaderRow = (tableInfo: TableInfo, rowIndex: number): boolean => {
+        return rowIndex === 0
+      }
+
+      const isSeparatorRow = (tableInfo: TableInfo, rowIndex: number): boolean => {
+        return rowIndex === tableInfo.separatorLine - tableInfo.startLine
+      }
+
+      const isDataRow = (tableInfo: TableInfo, rowIndex: number): boolean => {
+        const separatorIndex = tableInfo.separatorLine - tableInfo.startLine
+        return rowIndex > separatorIndex
+      }
 
       const checkCursor = () => {
         const tableInfo = getTableInfo(editor)
@@ -431,14 +681,166 @@ export default function tableToolbar({
         }
       }
 
+      const handleMouseDown = (e: MouseEvent) => {
+        if (!lastTableInfo) return
+
+        const { startLine, separatorLine } = lastTableInfo
+        const separatorIndex = separatorLine - startLine
+
+        const coords = editor.coordsChar({ left: e.clientX, top: e.clientY }, 'client')
+        const line = coords.line
+        const ch = coords.ch
+
+        if (line < startLine || line > lastTableInfo.endLine) return
+
+        const rowIndex = line - startLine
+        const lineText = editor.getLine(line)
+
+        if (isHeaderRow(lastTableInfo, rowIndex) || isSeparatorRow(lastTableInfo, rowIndex)) {
+          const colIndex = getColumnFromPosition(editor, lastTableInfo, line, ch)
+          if (colIndex >= 0) {
+            dragCandidate.isCandidate = true
+            dragCandidate.type = 'column'
+            dragCandidate.sourceIndex = colIndex
+            dragCandidate.tableInfo = { ...lastTableInfo }
+            dragCandidate.startX = e.clientX
+            dragCandidate.startY = e.clientY
+          }
+        }
+
+        if (isDataRow(lastTableInfo, rowIndex)) {
+          if (ch >= 0 && ch <= 2) {
+            dragCandidate.isCandidate = true
+            dragCandidate.type = 'row'
+            dragCandidate.sourceIndex = rowIndex
+            dragCandidate.tableInfo = { ...lastTableInfo }
+            dragCandidate.startX = e.clientX
+            dragCandidate.startY = e.clientY
+          }
+        }
+      }
+
+      const handleMouseMove = (e: MouseEvent) => {
+        if (dragCandidate.isCandidate && !dragState.isDragging) {
+          const dx = Math.abs(e.clientX - dragCandidate.startX)
+          const dy = Math.abs(e.clientY - dragCandidate.startY)
+
+          if (dx > DRAG_THRESHOLD || dy > DRAG_THRESHOLD) {
+            dragState.isDragging = true
+            dragState.type = dragCandidate.type
+            dragState.sourceIndex = dragCandidate.sourceIndex
+            dragState.targetIndex = dragCandidate.sourceIndex
+            dragState.tableInfo = dragCandidate.tableInfo
+
+            const editorEl = getEditorElement(root)
+            if (editorEl) {
+              originalCursor = editorEl.style.cursor
+              editorEl.style.cursor = dragState.type === 'column' ? 'col-resize' : 'row-resize'
+            }
+          }
+        }
+
+        if (!dragState.isDragging || !dragState.tableInfo) return
+
+        const { tableInfo, type, sourceIndex } = dragState
+        const { startLine, separatorLine, endLine, colCount, rows } = tableInfo
+        const separatorIndex = separatorLine - startLine
+
+        const coords = editor.coordsChar({ left: e.clientX, top: e.clientY }, 'client')
+        const line = coords.line
+        const ch = coords.ch
+
+        if (type === 'column') {
+          if (line < startLine || line > endLine) {
+            hideDragIndicator()
+            return
+          }
+
+          const targetCol = getColumnFromPosition(editor, tableInfo, line, ch)
+          if (targetCol >= 0 && targetCol < colCount) {
+            dragState.targetIndex = targetCol
+            updateDragIndicator(tableInfo, targetCol, 'column')
+          }
+        } else if (type === 'row') {
+          if (line < startLine || line > endLine) {
+            hideDragIndicator()
+            return
+          }
+
+          let targetRow = line - startLine
+
+          if (targetRow <= separatorIndex && sourceIndex > separatorIndex) {
+            targetRow = separatorIndex + 1
+          } else if (targetRow > separatorIndex && sourceIndex <= separatorIndex) {
+            targetRow = separatorIndex + 1
+          }
+
+          if (targetRow !== separatorIndex) {
+            dragState.targetIndex = targetRow
+            updateDragIndicator(tableInfo, targetRow, 'row')
+          }
+        }
+      }
+
+      const handleMouseUp = () => {
+        if (dragState.isDragging) {
+          const { type, sourceIndex, targetIndex, tableInfo } = dragState
+
+          if (tableInfo && sourceIndex !== targetIndex) {
+            if (type === 'column') {
+              moveColumn(ctx, tableInfo, sourceIndex, targetIndex)
+            } else if (type === 'row') {
+              moveRow(ctx, tableInfo, sourceIndex, targetIndex)
+            }
+          }
+
+          dragState.isDragging = false
+          dragState.type = null
+          dragState.sourceIndex = -1
+          dragState.targetIndex = -1
+          dragState.tableInfo = null
+
+          hideDragIndicator()
+
+          const editorEl = getEditorElement(root)
+          if (editorEl && originalCursor !== null) {
+            editorEl.style.cursor = originalCursor
+            originalCursor = null
+          }
+        }
+
+        dragCandidate.isCandidate = false
+        dragCandidate.type = null
+        dragCandidate.sourceIndex = -1
+        dragCandidate.tableInfo = null
+        dragCandidate.startX = 0
+        dragCandidate.startY = 0
+      }
+
       editor.on('cursorActivity', checkCursor)
       editor.on('change', checkCursor)
+
+      const editorEl = getEditorElement(root)
+      if (editorEl) {
+        editorEl.addEventListener('mousedown', handleMouseDown, true)
+        document.addEventListener('mousemove', handleMouseMove, true)
+        document.addEventListener('mouseup', handleMouseUp, true)
+      }
 
       checkCursor()
 
       return () => {
         editor.off('cursorActivity', checkCursor)
         editor.off('change', checkCursor)
+
+        const editorEl = getEditorElement(root)
+        if (editorEl) {
+          editorEl.removeEventListener('mousedown', handleMouseDown, true)
+          document.removeEventListener('mousemove', handleMouseMove, true)
+          document.removeEventListener('mouseup', handleMouseUp, true)
+        }
+
+        removeDragIndicator()
 
         if (toolbar && toolbar.parentNode) {
           toolbar.parentNode.removeChild(toolbar)
