@@ -140,13 +140,21 @@ function performTableOperation(
   const { startLine, endLine, separatorLine, currentRow, currentCol, rows, colCount } =
     tableInfo
 
+  const originalCursor = editor.getCursor()
+  const originalLineContent = editor.getLine(originalCursor.line)
+  const originalCh = originalCursor.ch
+
   let newRows = [...rows]
+  let newRowOffset = 0
+  let newColOffset = 0
+  let shouldDelete = false
 
   switch (operation) {
     case 'insertRowAbove': {
       const newRow = createEmptyRow(colCount)
       const insertPos = currentRow
       newRows.splice(insertPos, 0, newRow)
+      newRowOffset = 1
       break
     }
 
@@ -158,6 +166,7 @@ function performTableOperation(
       } else {
         newRows.splice(separatorLine - startLine + 1, 0, newRow)
       }
+      newRowOffset = 1
       break
     }
 
@@ -172,6 +181,7 @@ function performTableOperation(
         }
         return '| ' + cells.join(' | ') + ' |'
       })
+      newColOffset = 1
       break
     }
 
@@ -193,6 +203,10 @@ function performTableOperation(
       if (rows.length <= 2) return
       if (currentRow === separatorLine - startLine) return
       newRows.splice(currentRow, 1)
+      shouldDelete = true
+      if (currentRow >= newRows.length) {
+        newRowOffset = -1
+      }
       break
     }
 
@@ -203,6 +217,10 @@ function performTableOperation(
         cells.splice(currentCol, 1)
         return '| ' + cells.join(' | ') + ' |'
       })
+      shouldDelete = true
+      if (currentCol >= colCount - 1) {
+        newColOffset = -1
+      }
       break
     }
 
@@ -232,6 +250,7 @@ function performTableOperation(
         codemirror.Pos(startLine, 0),
         codemirror.Pos(endLine + 1, 0)
       )
+      editor.setCursor(codemirror.Pos(startLine, 0))
       return
     }
   }
@@ -242,6 +261,51 @@ function performTableOperation(
     codemirror.Pos(startLine, 0),
     codemirror.Pos(endLine + 1, 0)
   )
+
+  let finalRow = originalCursor.line + newRowOffset
+  let finalCol = currentCol + newColOffset
+
+  if (shouldDelete) {
+    if (operation === 'deleteRow') {
+      if (currentRow >= newRows.length) {
+        finalRow = startLine + newRows.length - 1
+      } else {
+        finalRow = startLine + currentRow
+      }
+    } else if (operation === 'deleteCol') {
+      if (currentCol >= colCount - 1) {
+        finalCol = colCount - 2
+      } else {
+        finalCol = currentCol
+      }
+      finalRow = startLine + currentRow
+    }
+  } else {
+    if (operation === 'insertRowAbove') {
+      finalRow = startLine + currentRow
+    } else if (operation === 'insertRowBelow') {
+      finalRow = startLine + currentRow + 1
+    } else if (operation === 'insertColLeft') {
+      finalRow = startLine + currentRow
+      finalCol = currentCol + 1
+    } else {
+      finalRow = startLine + currentRow
+      finalCol = currentCol
+    }
+  }
+
+  finalRow = Math.max(startLine, Math.min(finalRow, startLine + newRows.length - 1))
+
+  const newLineContent = editor.getLine(finalRow)
+  const cells = parseCell(newLineContent)
+  finalCol = Math.max(0, Math.min(finalCol, cells.length - 1))
+
+  let targetCh = 2
+  for (let i = 0; i < finalCol; i++) {
+    targetCh += cells[i].length + 3
+  }
+
+  editor.setCursor(codemirror.Pos(finalRow, targetCh))
 }
 
 function getEditorElement(root: HTMLElement): HTMLElement | null {
