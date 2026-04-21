@@ -1,5 +1,9 @@
 lockfileVersion: '6.0'
 
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
 importers:
 
   .:
@@ -272,6 +276,12 @@ importers:
       mermaid:
         specifier: ^10.0.2
         version: 10.0.2
+    devDependencies:
+      bytemd:
+        specifier: workspace:*
+        version: link:../bytemd
+
+  packages/plugin-wordcount:
     devDependencies:
       bytemd:
         specifier: workspace:*
