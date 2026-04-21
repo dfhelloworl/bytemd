@@ -115,14 +115,6 @@ function createEmptyRow(colCount: number): string {
   return '| ' + Array(colCount).fill(' ').join(' | ') + ' |'
 }
 
-function getAlignment(separatorCell: string): 'left' | 'center' | 'right' | 'default' {
-  const trimmed = separatorCell.trim()
-  if (trimmed.startsWith(':') && trimmed.endsWith(':')) return 'center'
-  if (trimmed.endsWith(':')) return 'right'
-  if (trimmed.startsWith(':')) return 'left'
-  return 'default'
-}
-
 function createSeparatorCell(alignment: 'left' | 'center' | 'right' | 'default'): string {
   switch (alignment) {
     case 'left':
@@ -138,8 +130,7 @@ function createSeparatorCell(alignment: 'left' | 'center' | 'right' | 'default')
 
 function performTableOperation(
   ctx: BytemdEditorContext,
-  operation: string,
-  alignment?: 'left' | 'center' | 'right' | 'default'
+  operation: string
 ): void {
   const { editor, codemirror } = ctx
   const tableInfo = getTableInfo(editor)
@@ -253,6 +244,10 @@ function performTableOperation(
   )
 }
 
+function getEditorElement(root: HTMLElement): HTMLElement | null {
+  return root.querySelector('.bytemd-editor')
+}
+
 function createToolbar(ctx: BytemdEditorContext): HTMLElement {
   const { root } = ctx
 
@@ -265,7 +260,7 @@ function createToolbar(ctx: BytemdEditorContext): HTMLElement {
   toolbar.className = 'bytemd-table-toolbar'
   toolbar.style.cssText = `
     position: absolute;
-    top: 60px;
+    top: 10px;
     right: 10px;
     background: #fff;
     border: 1px solid #e1e4e8;
@@ -276,7 +271,7 @@ function createToolbar(ctx: BytemdEditorContext): HTMLElement {
     display: none;
     flex-wrap: wrap;
     gap: 4px;
-    max-width: 320px;
+    max-width: 280px;
   `
 
   const buttons = [
@@ -307,6 +302,7 @@ function createToolbar(ctx: BytemdEditorContext): HTMLElement {
       background: #fafbfc;
       cursor: pointer;
       white-space: nowrap;
+      user-select: none;
     `
 
     button.addEventListener('mouseenter', () => {
@@ -316,15 +312,28 @@ function createToolbar(ctx: BytemdEditorContext): HTMLElement {
       button.style.background = '#fafbfc'
     })
 
-    button.addEventListener('click', () => {
+    button.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+    })
+
+    button.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
       performTableOperation(ctx, btn.id)
+      ctx.editor.focus()
     })
 
     toolbar.appendChild(button)
   })
 
-  root.style.position = 'relative'
-  root.appendChild(toolbar)
+  const editorEl = getEditorElement(root)
+  if (editorEl) {
+    editorEl.style.position = 'relative'
+    editorEl.appendChild(toolbar)
+  } else {
+    root.style.position = 'relative'
+    root.appendChild(toolbar)
+  }
 
   return toolbar
 }
@@ -337,18 +346,23 @@ export default function tableToolbar({
       const { editor, root } = ctx
 
       let toolbar: HTMLElement | null = null
+      let isToolbarVisible = false
+      let lastTableInfo: TableInfo | null = null
 
       const checkCursor = () => {
         const tableInfo = getTableInfo(editor)
 
         if (tableInfo) {
+          lastTableInfo = tableInfo
           if (!toolbar) {
             toolbar = createToolbar(ctx)
           }
           toolbar.style.display = 'flex'
+          isToolbarVisible = true
         } else {
-          if (toolbar) {
+          if (toolbar && isToolbarVisible) {
             toolbar.style.display = 'none'
+            isToolbarVisible = false
           }
         }
       }
